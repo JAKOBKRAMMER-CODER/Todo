@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meine Aufgaben</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#17302b;--muted:#5d736d;--accent:#0f6b5c;--due:#b3261e;--line:#cfdcd8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10201d;--card:#19302b;--ink:#e6f1ee;--muted:#9bb3ad;--accent:#5fd0b8;--due:#ff8a80;--line:#2e4a43;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.5rem 1rem}
+h1{margin:0 0 1rem;font-size:2rem}
+input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:.6rem .8rem;background:var(--card)}
+button{cursor:pointer}
+form{display:grid;grid-template-columns:1fr auto;gap:.5rem}
+#text{grid-column:1/-1}
+.primary{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+#status{color:var(--muted);font-size:.9rem}
+ul{list-style:none;padding:0}
+li{display:flex;gap:.6rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--line)}
+li input{width:1.3rem;height:1.3rem;accent-color:var(--accent);flex:none}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--muted)}
+.done div{text-decoration:line-through;opacity:.55}
+.over small{color:var(--due);font-weight:600}
+li button{padding:.3rem .6rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Meine Aufgaben</h1>
+<form id="form">
+  <input id="text" placeholder="Was ist zu tun?" required aria-label="Aufgabe">
+  <input id="when" type="datetime-local" aria-label="Erinnern am">
+  <button class="primary">Hinzufügen</button>
+</form>
+<p><button id="allow">Benachrichtigungen erlauben</button></p>
+<p id="status" role="status"></p>
+<ul id="list"></ul>
+</main>
+<script>
+const $=id=>document.getElementById(id), KEY='todos';
+let todos=[];
+try{todos=JSON.parse(localStorage.getItem(KEY))||[]}catch{}
+
+function save(){try{localStorage.setItem(KEY,JSON.stringify(todos))}catch{$('status').textContent='Speichern nicht möglich.'}render()}
+
+function render(){
+  $('list').replaceChildren();
+  const sorted=[...todos].sort((a,b)=>a.done-b.done||(a.when||'9').localeCompare(b.when||'9'));
+  for(const t of sorted){
+    const li=document.createElement('li');
+    li.className=t.done?'done':t.when&&new Date(t.when)<=new Date()?'over':'';
+    const box=document.createElement('input');
+    box.type='checkbox';box.checked=t.done;box.setAttribute('aria-label','Erledigt');
+    box.onchange=()=>{t.done=box.checked;save()};
+    const div=document.createElement('div');div.textContent=t.text;
+    li.append(box,div);
+    if(t.when){
+      const s=document.createElement('small');
+      s.textContent=new Date(t.when).toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'});
+      div.append(s);
+      li.append(button('📅','In den Kalender',()=>ics(t)));
+    }
+    li.append(button('✕','Löschen',()=>{todos=todos.filter(x=>x!==t);save()}));
+    $('list').append(li);
+  }
+  if(!todos.length)$('list').innerHTML='<li>Noch nichts zu tun. Trag oben deine erste Aufgabe ein.</li>';
+}
+function button(label,title,fn){
+  const b=document.createElement('button');
+  b.textContent=label;b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;return b;
+}
+
+function ics(t){
+  const f=d=>d.toISOString().replace(/[-:]|\.\d{3}/g,'');
+  const start=new Date(t.when);
+  const name=t.text.replace(/([\\;,])/g,'\\$1');
+  const data=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//todo//DE','BEGIN:VEVENT',
+    'UID:'+t.id+'@todo','DTSTAMP:'+f(new Date()),'DTSTART:'+f(start),'DTEND:'+f(new Date(+start+15*60000)),
+    'SUMMARY:'+name,'BEGIN:VALARM','TRIGGER:PT0M','ACTION:DISPLAY','DESCRIPTION:'+name,'END:VALARM',
+    'END:VEVENT','END:VCALENDAR'].join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([data],{type:'text/calendar'}));
+  a.download='aufgabe.ics';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+function check(){
+  let changed=false;
+  for(const t of todos){
+    if(t.done||t.notified||!t.when||new Date(t.when)>new Date())continue;
+    t.notified=changed=true;
+    $('status').textContent='Erinnerung: '+t.text;
+    if(window.Notification&&Notification.permission==='granted'){
+      const opt={body:t.text,tag:String(t.id)};
+      try{new Notification('Erinnerung',opt).onclick=()=>window.focus()}
+      catch{$('status').textContent='Erinnerung: '+t.text+' (dieser Browser zeigt keine Benachrichtigung)'}
+    }
+  }
+  if(changed)save();else render();
+}
+
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const text=$('text').value.trim();
+  if(!text)return;
+  todos.push({id:Date.now(),text,when:$('when').value,done:false,notified:false});
+  e.target.reset();save();check();
+};
+$('allow').onclick=async()=>{
+  if(!window.Notification){$('status').textContent='Dieser Browser kann hier keine Benachrichtigungen. Nutze den Kalender-Knopf 📅.';return}
+  const p=await Notification.requestPermission();
+  $('status').textContent=p==='granted'?'Benachrichtigungen sind an.':'Nicht erlaubt. Du kannst das in den Browser-Einstellungen ändern.';
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});
+setInterval(check,15000);
+check();
+</script>
+</body>
+</html>
